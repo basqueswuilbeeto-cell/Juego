@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Ultra Survivor</title>
+<style>
+body { margin:0; overflow:hidden; background:#0b0b0b; font-family:sans-serif;}
+canvas { display:block; }
+
+#joystick{
+ position:absolute; bottom:80px; left:40px;
+ width:110px; height:110px;
+ background:rgba(255,255,255,0.08);
+ border-radius:50%;
+}
+#stick{
+ position:absolute;
+ width:50px; height:50px;
+ background:rgba(255,255,255,0.5);
+ border-radius:50%;
+ left:30px; top:30px;
+}
+
+#upgradeMenu{
+ position:absolute; top:0; left:0;
+ width:100%; height:100%;
+ background:rgba(0,0,0,0.8);
+ display:none;
+ color:white;
+ text-align:center;
+}
+
+.upBtn{
+ margin:15px;
+ padding:15px;
+ background:#222;
+ border-radius:10px;
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="joystick"><div id="stick"></div></div>
+
+<div id="upgradeMenu">
+<h2>ELIGE MEJORA</h2>
+<div id="upgrades"></div>
+</div>
+
+<script>
+// CANVAS
+const c = document.getElementById("game");
+const ctx = c.getContext("2d");
+c.width = innerWidth;
+c.height = innerHeight;
+
+// AUDIO
+const shootSound = new Audio("https://actions.google.com/sounds/v1/impacts/metal_thud.ogg");
+
+// PLAYER
+let player = JSON.parse(localStorage.getItem("save")) || {
+ x:c.width/2,y:c.height/2,size:18,
+ speed:3,hp:100,maxHp:100,
+ xp:0,level:1,coins:0,
+ regen:0.02
+};
+
+// JOYSTICK
+let joy=document.getElementById("joystick");
+let stick=document.getElementById("stick");
+let mx=0,my=0;
+
+joy.ontouchmove=e=>{
+ let r=joy.getBoundingClientRect();
+ let t=e.touches[0];
+ let x=t.clientX-r.left-55;
+ let y=t.clientY-r.top-55;
+ let d=Math.hypot(x,y);
+ if(d>40){x=x/d*40;y=y/d*40;}
+ stick.style.left=(x+55-25)+"px";
+ stick.style.top=(y+55-25)+"px";
+ mx=x/40; my=y/40;
+}
+joy.ontouchend=()=>{
+ stick.style.left="30px";
+ stick.style.top="30px";
+ mx=0; my=0;
+}
+
+// ENTIDADES
+let enemies=[],bullets=[],orbs=[],blades=[];
+
+// SPAWN
+setInterval(()=>{
+ let side=Math.random()*4|0,x,y;
+ if(side==0){x=0;y=Math.random()*c.height}
+ if(side==1){x=c.width;y=Math.random()*c.height}
+ if(side==2){x=Math.random()*c.width;y=0}
+ if(side==3){x=Math.random()*c.width;y=c.height}
+ enemies.push({x,y,hp:2,s:1+Math.random()*1.5,size:14});
+},700);
+
+// JEFE
+setInterval(()=>{
+ enemies.push({x:Math.random()*c.width,y:-50,hp:40,s:0.7,size:30,boss:true});
+},20000);
+
+// DISPARO AUTO
+setInterval(()=>{
+ if(!enemies.length) return;
+ let t=enemies.reduce((a,b)=>
+ Math.hypot(player.x-a.x,player.y-a.y)<
+ Math.hypot(player.x-b.x,player.y-b.y)?a:b);
+
+ let ang=Math.atan2(t.y-player.y,t.x-player.x);
+ bullets.push({x:player.x,y:player.y,dx:Math.cos(ang)*6,dy:Math.sin(ang)*6});
+ shootSound.currentTime=0; shootSound.play();
+},300);
+
+// CUCHILLAS
+function spawnBlade(){
+ blades.push({angle:0,dist:50});
+}
+spawnBlade();
+
+// LASER
+let laserLevel=0;
+
+// UPDATE
+function update(){
+
+ player.x+=mx*player.speed;
+ player.y+=my*player.speed;
+
+ player.hp=Math.min(player.maxHp,player.hp+player.regen);
+
+ bullets.forEach(b=>{
+  b.x+=b.dx; b.y+=b.dy;
+ });
+
+ enemies.forEach(e=>{
+  let ang=Math.atan2(player.y-e.y,player.x-e.x);
+  e.x+=Math.cos(ang)*e.s;
+  e.y+=Math.sin(ang)*e.s;
+
+  if(Math.hypot(player.x-e.x,player.y-e.y)<player.size+e.size){
+   player.hp-=0.3;
+  }
+ });
+
+ // CUCHILLAS GIRATORIAS
+ blades.forEach(bl=>{
+  bl.angle+=0.05;
+  let bx=player.x+Math.cos(bl.angle)*bl.dist;
+  let by=player.y+Math.sin(bl.angle)*bl.dist;
+
+  enemies.forEach((e,i)=>{
+   if(Math.hypot(bx-e.x,by-e.y)<15){
+    e.hp--;
+    if(e.hp<=0){
+     enemies.splice(i,1);
+     orbs.push({x:e.x,y:e.y});
+    }
+   }
+  });
+ });
+
+ // LASER
+ if(laserLevel>0){
+  enemies.forEach((e,i)=>{
+   if(Math.abs(e.x-player.x)<5){
+    e.hp-=0.05*laserLevel;
+    if(e.hp<=0){
+     enemies.splice(i,1);
+     orbs.push({x:e.x,y:e.y});
+    }
+   }
+  });
+ }
+
+ // BULLET HIT
+ bullets.forEach((b,bi)=>{
+  enemies.forEach((e,ei)=>{
+   if(Math.hypot(b.x-e.x,b.y-e.y)<15){
+    e.hp--;
+    bullets.splice(bi,1);
+    if(e.hp<=0){
+     enemies.splice(ei,1);
+     orbs.push({x:e.x,y:e.y});
+    }
+   }
+  });
+ });
+
+ // XP ORBS
+ orbs.forEach((o,i)=>{
+  let d=Math.hypot(player.x-o.x,player.y-o.y);
+  if(d<80){
+   o.x+=(player.x-o.x)*0.1;
+   o.y+=(player.y-o.y)*0.1;
+  }
+  if(d<15){
+   player.xp++;
+   orbs.splice(i,1);
+  }
+ });
+
+ // LEVEL UP
+ if(player.xp>=10){
+  player.xp=0;
+  player.level++;
+  showUpgrade();
+ }
+}
+
+// MEJORAS
+function showUpgrade(){
+ let menu=document.getElementById("upgradeMenu");
+ let cont=document.getElementById("upgrades");
+ menu.style.display="block";
+ cont.innerHTML="";
+
+ let options=[
+  {txt:"Velocidad",fn:()=>player.speed+=0.5},
+  {txt:"+Vida Max",fn:()=>player.maxHp+=20},
+  {txt:"Regen",fn:()=>player.regen+=0.01},
+  {txt:"Cuchilla",fn:()=>spawnBlade()},
+  {txt:"Laser",fn:()=>laserLevel++},
+  {txt:"Daño",fn:()=>bullets.forEach(b=>b.dx*=1.2)}
+ ];
+
+ options.sort(()=>Math.random()-0.5).slice(0,3).forEach(op=>{
+  let d=document.createElement("div");
+  d.className="upBtn";
+  d.innerText=op.txt;
+  d.onclick=()=>{
+   op.fn();
+   menu.style.display="none";
+  };
+  cont.appendChild(d);
+ });
+}
+
+// DRAW
+function draw(){
+ ctx.fillStyle="#0b0b0b";
+ ctx.fillRect(0,0,c.width,c.height);
+
+ // PLAYER
+ ctx.fillStyle="lime";
+ ctx.beginPath();
+ ctx.arc(player.x,player.y,player.size,0,6.28);
+ ctx.fill();
+
+ // BALAS
+ ctx.fillStyle="yellow";
+ bullets.forEach(b=>{
+  ctx.beginPath(); ctx.arc(b.x,b.y,4,0,6.28); ctx.fill();
+ });
+
+ // ENEMIGOS
+ enemies.forEach(e=>{
+  ctx.fillStyle=e.boss?"purple":"red";
+  ctx.beginPath();
+  ctx.arc(e.x,e.y,e.size,0,6.28);
+  ctx.fill();
+ });
+
+ // ORBS
+ ctx.fillStyle="cyan";
+ orbs.forEach(o=>{
+  ctx.beginPath(); ctx.arc(o.x,o.y,4,0,6.28); ctx.fill();
+ });
+
+ // CUCHILLAS
+ ctx.fillStyle="orange";
+ blades.forEach(bl=>{
+  let bx=player.x+Math.cos(bl.angle)*bl.dist;
+  let by=player.y+Math.sin(bl.angle)*bl.dist;
+  ctx.beginPath();
+  ctx.arc(bx,by,6,0,6.28);
+  ctx.fill();
+ });
+
+ // LASER
+ if(laserLevel>0){
+  ctx.fillStyle="rgba(0,255,255,0.3)";
+  ctx.fillRect(player.x-2,0,4,c.height);
+ }
+
+ // UI
+ ctx.fillStyle="white";
+ ctx.fillText("HP:"+Math.floor(player.hp),20,30);
+ ctx.fillText("LVL:"+player.level,20,50);
+
+ // XP BAR
+ ctx.fillStyle="gray";
+ ctx.fillRect(20,60,120,10);
+ ctx.fillStyle="cyan";
+ ctx.fillRect(20,60,(player.xp/10)*120,10);
+}
+
+// LOOP
+function loop(){
+ update();
+ draw();
+
+ if(player.hp<=0){
+  alert("GAME OVER");
+  localStorage.removeItem("save");
+  location.reload();
+ }
+
+ localStorage.setItem("save",JSON.stringify(player));
+
+ requestAnimationFrame(loop);
+}
+loop();
+</script>
+
+</body>
+</html>
